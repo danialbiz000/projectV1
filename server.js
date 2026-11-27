@@ -2526,7 +2526,7 @@ Portfolio: ${openPositions.length} positions | buyingPower: $${buyingPower.toFix
         broadcast({ type: 'autotrader_trade', symbol: pos.symbol, action: isShortPos ? 'COVER' : 'CLOSE', qty: closeQty, reasoning: rReason });
         await sendTelegram(`${isShortPos ? '🔵' : '🔴'} <b>AutoTrader ${isShortPos ? 'COVER' : 'CLOSE'}</b> (AI review) — <b>${pos.symbol}</b>\n📉 ${closeQty} shares | P&L: ${plPct.toFixed(1)}%\n🧠 ${rReason}`);
 
-      } else if (rAction === 'ADD' && macroCalendar.hold()) {
+      } else if (rAction === 'ADD' && canAdd && rConf >= 0.82 && addNotional > 0 && macroCalendar.hold()) {
         const ev = macroCalendar.hold();
         atLog({ symbol: pos.symbol, action: 'MACRO_PAUSE', confidence: rConf, reasoning: `ADD skipped: ${ev.name} at ${ev.at} (L10 blackout ±${macroCalendar.beforeMin}/${macroCalendar.afterMin} min)`, executed: false });
       } else if (rAction === 'ADD' && canAdd && rConf >= 0.82 && addNotional > 0) {
@@ -2635,6 +2635,15 @@ async function atCycle() {
     let openPositions = Array.isArray(positions) ? positions : [];
     let posMap = new Map(openPositions.map(p => [p.symbol, p]));
     let buyingPower = +account.buying_power;
+
+    // L10: say it in the AT log (once a day) when the macro calendar is missing or stale
+    if (macroCalendar.stale()) {
+      if (!macroCalendar.status.ok && !macroCalendar.status.lastFetch) await macroCalendar.refresh().catch(() => {});   // first boot
+      if (macroCalendar.stale() && AT.macroStaleWarned !== AT.todayKey) {
+        AT.macroStaleWarned = AT.todayKey;
+        atLog({ symbol: 'SYSTEM', action: 'WARN', confidence: 0, reasoning: `Macro calendar unavailable (${macroCalendar.status.error || 'never loaded'}): L10 blackout inactive until it loads again`, executed: false });
+      }
+    }
 
     // Phase 1: macro research
     const { brief: macroBrief, fxStr } = await fetchMacroContext(anthropicKey);

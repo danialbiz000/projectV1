@@ -16,6 +16,8 @@ const { MacroCalendar, parseNasdaqDay, blackoutAt, impactOf, nyToDate } = requir
   for (const n of ['Atlanta Fed GDPNow', '4-Week Bill Auction', 'Crude Oil Inventories', 'Existing Home Sales', 'Fed Goolsbee Speaks'])
     assert.notStrictEqual(impactOf(n), 'high', n);
   assert.strictEqual(impactOf('Initial Jobless Claims'), 'medium');
+  assert.notStrictEqual(impactOf('Dallas Fed PCE'), 'high', 'regional Fed series are not the PCE release');
+  assert.strictEqual(parseNasdaqDay('2026-12-15', [{ gmt: '99:99', country: 'United States', eventName: 'CPI' }]).length, 0, 'bad time skipped, not thrown');
   console.log('✓ L10: high-impact list (CPI, NFP, FOMC, GDP, PCE, ISM...) and no false highs (GDPNow, auctions)');
 }
 
@@ -84,6 +86,8 @@ const events = parseNasdaqDay('2026-12-15', rows);
   const ds = await down.refresh(new Date('2026-12-15T12:00:00Z'));
   assert.ok(!ds.ok && /offline/.test(ds.error), 'failure is reported in the status');
   assert.strictEqual(down.hold(new Date('2026-12-15T13:30:00Z')), null, 'fails open: no calendar → bot keeps trading');
+  assert.ok(down.stale(new Date('2026-12-15T12:00:00Z')), 'failed calendar reported as stale');
+  assert.ok(!cal.stale(new Date('2026-12-15T13:00:00Z')) && cal.stale(new Date('2026-12-15T16:00:01Z')), 'fresh for 3 h, then stale');
   console.log('✓ L10: calendar refresh, current hold, off switch, fails open with the error in its status');
 
   // where server.js applies it
@@ -92,8 +96,9 @@ const events = parseNasdaqDay('2026-12-15', rows);
   assert.ok(guard > 0, 'entry guard present');
   assert.ok(guard < src.indexOf("if (action === 'REPLACE' && confidence >= AT.confidenceThreshold && replaceSymbol)"), 'checked before REPLACE closes anything');
   assert.ok(guard < src.indexOf("if (action === 'BUY' && !hasPos"), 'checked before BUY');
-  const addGuard = src.indexOf("} else if (rAction === 'ADD' && macroCalendar.hold()) {");
-  assert.ok(addGuard > 0 && addGuard < src.indexOf("} else if (rAction === 'ADD' && canAdd"), 'ADD guarded');
+  const addGuard = src.indexOf("} else if (rAction === 'ADD' && canAdd && rConf >= 0.82 && addNotional > 0 && macroCalendar.hold()) {");
+  assert.ok(addGuard > 0 && addGuard < src.indexOf("} else if (rAction === 'ADD' && canAdd && rConf >= 0.82 && addNotional > 0) {"), 'ADD guarded');
   assert.ok(src.indexOf("if (rAction === 'CLOSE' && rConf >= 0.72)") < addGuard, 'CLOSE path untouched (exits never blocked)');
+  assert.ok(src.includes('L10 blackout inactive until it loads again'), 'stale calendar is logged in the AT log');
   console.log('✓ L10: server.js blocks BUY / SHORT / REPLACE / ADD during a blackout; closes and stops untouched');
 })().catch((e) => { console.error(e); process.exit(1); });
