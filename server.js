@@ -33,6 +33,14 @@ const AUTOTRADER_MAX_DAILY_TRADES = Math.max(1, Number(process.env.NEXUS_AUTOTRA
 const MAX_HARD_STOP_PCT = Math.min(50, Math.max(1, Number(process.env.NEXUS_MAX_HARD_STOP_PCT || 15)));
 // L5: max gross exposure (sum of |position market value|) as a multiple of equity. 1 = no margin.
 const MAX_GROSS_EXPOSURE = Math.min(4, Math.max(0.1, Number(process.env.NEXUS_MAX_GROSS_EXPOSURE || 1)));
+// L10: no new positions around high-impact US macro releases (CPI, NFP, FOMC...). Exits are never blocked.
+const { MacroCalendar } = require('./lib/macro/calendar');
+const macroCalendar = new MacroCalendar({
+  enabled: !/^(0|off|false|no)$/i.test(process.env.NEXUS_MACRO_BLACKOUT || 'on'),
+  beforeMin: Math.min(240, Math.max(0, Number(process.env.NEXUS_MACRO_BLACKOUT_BEFORE_MIN || 30))),
+  afterMin: Math.min(240, Math.max(0, Number(process.env.NEXUS_MACRO_BLACKOUT_AFTER_MIN || 30))),
+  log: (m) => console.warn('[macro]', m),
+});
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '';
 const ALLOWED_ORIGINS = new Set(
@@ -1892,6 +1900,7 @@ function atPublicState() {
     nextRunAt: AT.nextRunAt,
     halted: AT.halted,
     haltReason: AT.haltReason,
+    macro: macroCalendar.publicState(),
     todayTradesCount: countTodayTrades(),
     todayKey: AT.todayKey,
     todayTradeHistory: (AT.dailyTradeHistory[AT.todayKey] || []).slice(0, 50),
@@ -2517,6 +2526,9 @@ Portfolio: ${openPositions.length} positions | buyingPower: $${buyingPower.toFix
         broadcast({ type: 'autotrader_trade', symbol: pos.symbol, action: isShortPos ? 'COVER' : 'CLOSE', qty: closeQty, reasoning: rReason });
         await sendTelegram(`${isShortPos ? '🔵' : '🔴'} <b>AutoTrader ${isShortPos ? 'COVER' : 'CLOSE'}</b> (AI review) — <b>${pos.symbol}</b>\n📉 ${closeQty} shares | P&L: ${plPct.toFixed(1)}%\n🧠 ${rReason}`);
 
+      } else if (rAction === 'ADD' && macroCalendar.hold()) {
+        const ev = macroCalendar.hold();
+        atLog({ symbol: pos.symbol, action: 'MACRO_PAUSE', confidence: rConf, reasoning: `ADD skipped: ${ev.name} at ${ev.at} (L10 blackout ±${macroCalendar.beforeMin}/${macroCalendar.afterMin} min)`, executed: false });
       } else if (rAction === 'ADD' && canAdd && rConf >= 0.82 && addNotional > 0) {
         const addQty = Math.floor(Math.min(addNotional, 5000, buyingPower * 0.9, grossExposureRoom(openPositions, equity)) / lastPrice);
         if (addQty >= 1) {
@@ -2856,6 +2868,14 @@ ${replaceBlock}${symbolHistory}${memoryBlock}`;
         continue;
       }
 
+      // L10: no new exposure around a high-impact macro release (SELL/COVER/HOLD still go through)
+      const macroHold = ['BUY', 'SHORT', 'REPLACE'].includes(action) ? macroCalendar.hold() : null;
+      if (macroHold && confidence >= AT.confidenceThreshold) {
+        atLog({ ...logEntry, action: 'MACRO_PAUSE', reasoning: `${action} ${symbol} skipped: ${macroHold.name} at ${macroHold.at} (L10 blackout ±${macroCalendar.beforeMin}/${macroCalendar.afterMin} min). ${reasoning || ''}`.trim() });
+        await new Promise(r => setTimeout(r, 300));
+        continue;
+      }
+
       // ── REPLACE (sector rotation) ────────────────────────────────────────────
       // AI closes the weakest position in sector, then opens the new one
       if (action === 'REPLACE' && confidence >= AT.confidenceThreshold && replaceSymbol) {
@@ -3183,6 +3203,9 @@ app.get('/api/autotrader/intraday/:symbol', async (req, res) => {
 });
 
 // GET /api/autotrader/recap?date=YYYY-MM-DD
+// L10: macro calendar and current blackout (read-only)
+app.get('/api/autotrader/macro', (req, res) => res.json(macroCalendar.publicState()));
+
 app.get('/api/autotrader/news', async (req, res) => {
   const limit = Math.min(50, parseInt(req.query.limit) || 20);
   const headlines = await fetchAlpacaNews(limit);
@@ -3912,6 +3935,8 @@ app.get('/api/quant/state', requireAuth, (req, res) => {
 // ─── Start ────────────────────────────────────────────────────────────────────
 refreshRiskFreeRate();
 setInterval(refreshRiskFreeRate, 24 * 60 * 60 * 1000); // refresh once per day
+macroCalendar.refresh().catch(() => {});
+setInterval(() => macroCalendar.refresh().catch(() => {}), 60 * 60 * 1000);   // L10 calendar, hourly
 loadAtState();
 if (AT.enabled && !PAPER_MODE && !LIVE_TRADING_ENABLED) {
   AT.enabled = false;
