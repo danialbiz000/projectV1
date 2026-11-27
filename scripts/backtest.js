@@ -221,7 +221,9 @@ function exitMix(trades) {
     const label = `${key}${a.longOnly ? ' long-only' : ''}`;
     rows.push({ key, name: engine.BACKTEST_STRATEGIES[key].name,
       realistic: real && { strategy: label, ...pick(real) }, legacy: legacy && { strategy: `${label} (legacy)`, ...pick(legacy) },
-      exits: exitMix(main.closedTrades), flags: diagnose(key, main, real ? legacy : null, bench) });
+      exits: exitMix(main.closedTrades), flags: diagnose(key, main, real ? legacy : null, bench),
+      // per-trade returns (%), so the paper account's real distribution can be compared with the backtest (L8)
+      tradeReturns: main.closedTrades.map(t => +(+t.ret_pct || 0).toFixed(2)) });
     console.log(`  ${key.padEnd(9)} return ${String(main.totalReturn).padStart(7)}%  CAGR ${String(main.annReturn).padStart(6)}%  DD ${String(main.maxDrawdown).padStart(5)}%  Sharpe ${String(main.sharpe).padStart(6)}  trades ${main.totalTrades}`);
   }
   rows.sort((x, y) => ((y.realistic || y.legacy).sharpe - (x.realistic || x.legacy).sharpe));
