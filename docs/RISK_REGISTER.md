@@ -52,7 +52,7 @@ Benchmark buy-and-hold SPY: **+57.6%**, CAGR 16.5%, max DD 19.0%, Sharpe 0.77.
 
 ## Log
 
-- 2026-11-27 — L10 fix proposed on `claude/macro-blackout`: macro calendar (Nasdaq) + entry blackout around high-impact US releases (`NEXUS_MACRO_BLACKOUT`, `_BEFORE_MIN`, `_AFTER_MIN`). L5+L7 merged in #17.
+- 2026-11-27 — Daily (run di prova): L5+L7 merged in #17, risk-guardian check on the changed `server.js` parts OK (close endpoint behind auth, validated before cancelling stops). Owl Sharpe 0.768 now below SPY 0.799 (realistic and long-only).
 - 2026-11-26 — S5: out-of-sample 2018–2022 run; owl/rsi not robust, momentum long-only robust, shorts lose in both periods.
 - 2026-11-26 — L5+L7 fix proposed on `claude/risk-limits-l5-l7`: gross exposure capped at 1× equity (`NEXUS_MAX_GROSS_EXPOSURE`), drawdown halt from the persisted peak.
 - 2026-11-26 — L1, L2, L6 merged in #13; dashboard close fixed in #15. Status stays 'verify on paper' until paper-monitor confirms every position has a broker stop.
