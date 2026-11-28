@@ -1,7 +1,7 @@
 {
   "name": "portfolio-nexus-trading",
   "version": "1.0.0",
-  "description": "Portfolio Nexus \u00d7 Trading Desk with Alpaca Live Trading",
+  "description": "Portfolio Nexus × Trading Desk with Alpaca Live Trading",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -13,10 +13,10 @@
     "node": ">=18.0.0"
   },
   "dependencies": {
-    "express": "^4.19.2",
+    "better-sqlite3": "^13.2.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
-    "ws": "^8.17.0",
-    "better-sqlite3": "^9.4.3"
+    "express": "^4.19.2",
+    "ws": "^8.17.0"
   }
 }
