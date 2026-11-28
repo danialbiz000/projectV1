@@ -25,6 +25,7 @@ Severity: **critical** (can lose a large share of the account), **high**, **medi
 | L7 | medium | merged #17 — verify on paper | risk-guardian | Drawdown halt is measured from `sessionStartEquity` (start value), not from the **high-water mark**: after a +20% run the account can give back 35% before halting. | Track and persist peak equity; halt on drawdown from peak. |
 | L8 | medium | open | paper-monitor | The live AT is AI-driven (Claude + Black-Scholes filter); the 9 backtest strategies **do not validate it**. Its only evidence is the paper account. | Compare paper P&L, hit rate and drawdown with expectations every week (paper-monitor). |
 | L9 | low | open | risk-guardian | Multi-agent sizing: `riskPerTrade` is actually the **position size** (8–15% of capital per trade), not the risk. Virtual only today. | Rename / document; if agents ever trade real money, size by risk (stop distance). |
+| L10 | high | fix-proposed (`claude/macro-blackout`) | risk-guardian | No awareness of the **macro calendar**: the AT can open positions minutes before CPI, NFP or an FOMC decision, when prices gap and stops fill far from their level. | Block new entries (BUY/SHORT/REPLACE/ADD) from 30 min before to 30 min after high-impact US releases (pre-open releases: until 30 min after the open); never block exits. Source: Nasdaq economic calendar, refreshed hourly; fails open with the error in `/api/autotrader/macro`. |
 
 ## Strategies (backtest, `lib/backtest/engine.js`)
 
