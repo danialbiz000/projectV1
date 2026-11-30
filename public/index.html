@@ -3884,8 +3884,10 @@ function updateSettingsPanel() {
   const modeText = serverHealth.paperMode ? 'PAPER' : 'LIVE';
   const modeClass = serverHealth.paperMode ? 'badge-paper' : 'badge-live';
   setEl('set-alpaca-mode', `<span class="badge ${modeClass}">${modeText}</span>`);
-  setEl('set-anthropic-key', serverHealth.anthropicKeyPresent ? 'Configurata lato server' : '—');
-  setEl('set-anthropic-status', serverHealth.anthropicKeyPresent ? '<span style="color:var(--green)">Presente</span>' : '<span style="color:var(--red)">Mancante</span>');
+  // /api/session returns anthropicConfigured, /health returns anthropicKeyPresent: accept both
+  const anthropicOk = !!(serverHealth.anthropicKeyPresent || serverHealth.anthropicConfigured);
+  setEl('set-anthropic-key', anthropicOk ? 'Configurata lato server' : '—');
+  setEl('set-anthropic-status', anthropicOk ? '<span style="color:var(--green)">Presente</span>' : '<span style="color:var(--red)">Mancante</span>');
   updateWsStatus(wsConnected);
   const saved = sessionStorage.getItem('nexus_watchdog');
   if (saved) {
@@ -3922,6 +3924,7 @@ async function init() {
   try {
     const health = await secureFetch('/health').then(r=>r.json());
     serverHealth = health;
+    updateSettingsPanel();   // repaint with the full /health answer
     const badge = document.getElementById('mode-badge');
     const tbadge = document.getElementById('t-mode-badge');
     const modeText = health.paperMode ? 'PAPER' : 'LIVE';
