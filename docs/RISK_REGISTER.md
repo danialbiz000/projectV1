@@ -52,6 +52,7 @@ Benchmark buy-and-hold SPY: **+57.6%**, CAGR 16.5%, max DD 19.0%, Sharpe 0.77.
 
 ## Log
 
+- 2026-12-02 — Daily: no new code in `main`; tests OK. SPY Sharpe 0.822; no strategy beats it (best: momentum long-only 0.806, rsi long-only 0.784, owl 0.758). All metrics within ±0.04 Sharpe of 01/12; no threshold crossed.
 - 2026-12-01 — Daily: no new code in `main`; tests OK. SPY Sharpe 0.824; no strategy beats it (best: momentum long-only 0.814, rsi long-only 0.768, owl 0.758). bb realistic DD 21.64% (still > 20%, improving); no threshold crossed.
 - 2026-11-30 — Daily: L10 macro blackout merged in #19 (risk-guardian check OK: only blocks BUY/SHORT/REPLACE/ADD, exits untouched, `/api/autotrader/macro` behind the global `/api` auth; fails open if the calendar is down). bb realistic max DD 23.67% (> 20%, new HIGH flag; Sharpe −0.566). SPY Sharpe 0.795; no strategy beats it (best: rsi long-only 0.776, momentum long-only 0.763).
 - 2026-11-27 — Daily (run di prova): L5+L7 merged in #17, risk-guardian check on the changed `server.js` parts OK (close endpoint behind auth, validated before cancelling stops). Owl Sharpe 0.768 now below SPY 0.799 (realistic and long-only).
