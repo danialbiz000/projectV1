@@ -25,7 +25,7 @@ Severity: **critical** (can lose a large share of the account), **high**, **medi
 | L7 | medium | merged #17 — verify on paper | risk-guardian | Drawdown halt is measured from `sessionStartEquity` (start value), not from the **high-water mark**: after a +20% run the account can give back 35% before halting. | Track and persist peak equity; halt on drawdown from peak. |
 | L8 | medium | open | paper-monitor | The live AT is AI-driven (Claude + Black-Scholes filter); the 9 backtest strategies **do not validate it**. Its only evidence is the paper account. | Compare paper P&L, hit rate and drawdown with expectations every week (paper-monitor). |
 | L9 | low | open | risk-guardian | Multi-agent sizing: `riskPerTrade` is actually the **position size** (8–15% of capital per trade), not the risk. Virtual only today. | Rename / document; if agents ever trade real money, size by risk (stop distance). |
-| L10 | high | fix-proposed (`claude/macro-blackout`) | risk-guardian | No awareness of the **macro calendar**: the AT can open positions minutes before CPI, NFP or an FOMC decision, when prices gap and stops fill far from their level. | Block new entries (BUY/SHORT/REPLACE/ADD) from 30 min before to 30 min after high-impact US releases (pre-open releases: until 30 min after the open); never block exits. Source: Nasdaq economic calendar, refreshed hourly; fails open with the error in `/api/autotrader/macro`. |
+| L10 | high | merged #19 — verify on paper | risk-guardian | No awareness of the **macro calendar**: the AT can open positions minutes before CPI, NFP or an FOMC decision, when prices gap and stops fill far from their level. | Block new entries (BUY/SHORT/REPLACE/ADD) from 30 min before to 30 min after high-impact US releases (pre-open releases: until 30 min after the open); never block exits. Source: Nasdaq economic calendar, refreshed hourly; fails open with the error in `/api/autotrader/macro`. |
 
 ## Strategies (backtest, `lib/backtest/engine.js`)
 
@@ -52,6 +52,8 @@ Benchmark buy-and-hold SPY: **+57.6%**, CAGR 16.5%, max DD 19.0%, Sharpe 0.77.
 
 ## Log
 
+- 2026-12-01 — Daily: no new code in `main`; tests OK. SPY Sharpe 0.824; no strategy beats it (best: momentum long-only 0.814, rsi long-only 0.768, owl 0.758). bb realistic DD 21.64% (still > 20%, improving); no threshold crossed.
+- 2026-11-30 — Daily: L10 macro blackout merged in #19 (risk-guardian check OK: only blocks BUY/SHORT/REPLACE/ADD, exits untouched, `/api/autotrader/macro` behind the global `/api` auth; fails open if the calendar is down). bb realistic max DD 23.67% (> 20%, new HIGH flag; Sharpe −0.566). SPY Sharpe 0.795; no strategy beats it (best: rsi long-only 0.776, momentum long-only 0.763).
 - 2026-11-27 — Daily (run di prova): L5+L7 merged in #17, risk-guardian check on the changed `server.js` parts OK (close endpoint behind auth, validated before cancelling stops). Owl Sharpe 0.768 now below SPY 0.799 (realistic and long-only).
 - 2026-11-26 — S5: out-of-sample 2018–2022 run; owl/rsi not robust, momentum long-only robust, shorts lose in both periods.
 - 2026-11-26 — L5+L7 fix proposed on `claude/risk-limits-l5-l7`: gross exposure capped at 1× equity (`NEXUS_MAX_GROSS_EXPOSURE`), drawdown halt from the persisted peak.
