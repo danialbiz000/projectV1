@@ -29,10 +29,22 @@ async function alpacaGet(p) {
   return r.json();
 }
 
+// The AutoTrader keeps its state in nexus.db (table at_state) since the SQLite migration;
+// autotrader-state.json only exists on installs that never ran the new server.
 function readATState() {
+  const dbFile = path.join(DATA_DIR, 'nexus.db');
+  if (fs.existsSync(dbFile)) {
+    try {
+      const Database = require('better-sqlite3');
+      const db = new Database(dbFile, { readonly: true, fileMustExist: true });
+      const row = db.prepare("SELECT value FROM at_state WHERE key = 'main'").get();
+      db.close();
+      if (row) { const st = JSON.parse(row.value); return { ...st, enabled: st.config?.enabled ?? st.enabled, source: 'nexus.db' }; }
+    } catch (_) { /* fall back to the legacy file */ }
+  }
   const file = path.join(DATA_DIR, 'autotrader-state.json');
   if (!fs.existsSync(file)) return null;
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+  try { const st = JSON.parse(fs.readFileSync(file, 'utf8')); return { ...st, enabled: st.config?.enabled ?? st.enabled, source: 'autotrader-state.json' }; } catch { return null; }
 }
 
 function readDecisions() {
@@ -125,7 +137,8 @@ function readDecisions() {
     `# Paper account health — ${stamp}`, '',
     `Account **${summary.account}** · equity $${equity.toFixed(2)} · ${positions.length} positions · gross exposure ${summary.gross_exposure_pct}% · short ${summary.short_exposure_pct}%`,
     ddPct != null ? `Drawdown from 3-month peak: ${ddPct.toFixed(1)}% (peak $${peak.toFixed(2)})` : '',
-    at ? `AutoTrader: ${at.enabled ? 'enabled' : 'disabled'}${at.halted ? ' — HALTED' : ''}` : 'AutoTrader state file not found',
+    at ? `AutoTrader: ${at.enabled ? 'enabled' : 'disabled'}${at.halted ? ' — HALTED' : ''}${at.lastRunAt ? ` · last cycle ${new Date(at.lastRunAt).toISOString().slice(0, 16).replace('T', ' ')} UTC` : ' · no cycle yet'}`
+       : `AutoTrader state not found (no ${path.join(DATA_DIR, 'nexus.db')}): has the new server ever run from this folder?`,
     '', '## Findings', '',
     ...(findings.length ? findings.map(f => `- **[${f.sev.toUpperCase()}] ${f.id}** — ${f.msg}${f.symbols ? ` (${f.symbols.join(', ')})` : ''}`) : ['- No findings.']),
   ].join('\n');
