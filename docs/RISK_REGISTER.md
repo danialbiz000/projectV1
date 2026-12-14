@@ -69,3 +69,5 @@ Benchmark buy-and-hold SPY: **+57.6%**, CAGR 16.5%, max DD 19.0%, Sharpe 0.77.
 - 2026-11-26 — L1+L2 fix proposed on `risk/L1-L2-broker-stop`: bracket entries with a GTC broker stop at min(2.2×SL, 15%), `ensureProtectiveStops` each cycle (also when halted), open TP/stop legs cancelled before every close.
 - 2026-11-26 — L6 fix proposed on `risk/L6-shorts-off`: `allowShort: false` by default, one-time switch-off for saved states.
 - 2026-11-26 — register created from the first full analysis (realistic backtest + code review). Reports: `reports/backtests/backtest-2026-11-26.md`, `reports/backtests/backtest-2026-11-26-long-only.md`.
+
+- 2026-12-14 — Daily: backtest 14/12 (finestra 2023-12-15 → 2026-12-14, SPY Sharpe 0.641 da 0.686 al 11/12). Nuovo HIGH solo long: bb drawdown 20.86%. Owl Sharpe 0.589 (non più 0.77 citato in S3). L10 confermato merged #19 (nessun codice nuovo su main dal 30/11). Report: reports/backtests/backtest-2026-12-14.md.
