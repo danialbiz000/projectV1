@@ -2349,7 +2349,13 @@ async function ensureProtectiveStops(openPositions) {
   return added;
 }
 
-async function protectOpenPositions() {
+let protectInFlight = null;
+function protectOpenPositions() {
+  // One run at a time: the start-up check and an atCycle ("Run now") must not both place stops / cancel each other's OCO.
+  if (!protectInFlight) protectInFlight = protectOpenPositionsOnce().finally(() => { protectInFlight = null; });
+  return protectInFlight;
+}
+async function protectOpenPositionsOnce() {
   try {
     const res = await alpacaFetch('/v2/positions');
     const positions = await parseJsonResponse(res);
