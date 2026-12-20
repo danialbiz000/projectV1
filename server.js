@@ -2349,7 +2349,13 @@ async function ensureProtectiveStops(openPositions) {
   return added;
 }
 
-async function protectOpenPositions() {
+let protectInFlight = null;
+function protectOpenPositions() {
+  // One run at a time: the start-up check and an atCycle ("Run now") must not both place stops / cancel each other's OCO.
+  if (!protectInFlight) protectInFlight = protectOpenPositionsOnce().finally(() => { protectInFlight = null; });
+  return protectInFlight;
+}
+async function protectOpenPositionsOnce() {
   try {
     const res = await alpacaFetch('/v2/positions');
     const positions = await parseJsonResponse(res);
@@ -3967,6 +3973,13 @@ server.listen(PORT, () => {
   connectAlpacaDataWs();
   connectAlpacaTradingWs();
   atSchedule();
+  // L1: don't wait for the first cycle (intervalMs, 30 min by default) to protect open positions —
+  // check the broker-side stops right after start-up, then the normal cycle takes over.
+  if (AT.enabled) setTimeout(() => {
+    protectOpenPositions()
+      .then(n => atLog({ symbol: 'SYSTEM', action: 'PROTECT_CHECK', confidence: 1, reasoning: `Start-up stop check: ${n} broker stop(s) added`, executed: n > 0 }))
+      .catch(() => {});
+  }, 15000);
   scheduleEodRecap();
   restoreAgentsFromDb();
 });

@@ -104,3 +104,12 @@ function makeEnv({ orders = [], positions = [], rejectBracketWith = null, paper 
   console.log('✓ entries use a bracket stop, with a logged TP-only fallback');
   console.log('all checks passed');
 })().catch(e => { console.error(e); process.exit(1); });
+
+// L1 — positions are protected right after start-up, not only after the first cycle
+{
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+  const boot = src.slice(src.indexOf('server.listen(PORT'), src.indexOf('// ─── Graceful Shutdown'));
+  if (!/if \(AT\.enabled\) setTimeout\(\(\) => \{\s*protectOpenPositions\(\)/.test(boot)) throw new Error('start-up stop check missing');
+  console.log('✓ L1: broker stops checked 15 s after start-up (AutoTrader enabled), without waiting for the first cycle');
+}
+
