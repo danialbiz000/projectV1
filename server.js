@@ -3967,6 +3967,13 @@ server.listen(PORT, () => {
   connectAlpacaDataWs();
   connectAlpacaTradingWs();
   atSchedule();
+  // L1: don't wait for the first cycle (intervalMs, 30 min by default) to protect open positions —
+  // check the broker-side stops right after start-up, then the normal cycle takes over.
+  if (AT.enabled) setTimeout(() => {
+    protectOpenPositions()
+      .then(n => atLog({ symbol: 'SYSTEM', action: 'PROTECT_CHECK', confidence: 1, reasoning: `Start-up stop check: ${n} broker stop(s) added`, executed: n > 0 }))
+      .catch(() => {});
+  }, 15000);
   scheduleEodRecap();
   restoreAgentsFromDb();
 });
