@@ -52,6 +52,7 @@ Benchmark buy-and-hold SPY: **+57.6%**, CAGR 16.5%, max DD 19.0%, Sharpe 0.77.
 
 ## Log
 
+- 2026-12-23 — Daily: no new code in `main`; tests OK. SPY Sharpe 0.717 (was 0.70); rsi realistic PF 0.966 still < 1; long-only rsi 0.747 still above SPY; no threshold crossed. Yahoo returned an empty 22/12 close (bar skipped).
 - 2026-12-18 — Daily: no new code in `main` (last merge 30/11); tests OK. SPY Sharpe 0.698 (was 0.687). macd realistic Sharpe −1.179 → −1.542 (−0.36, degradation flag, one-day window shift); rsi PF 0.982 still < 1; no HIGH flag crossed; long-only rsi 0.761 still above SPY.
 - 2026-12-11 — Daily: no new code in `main`; tests OK. SPY +0.25%, Sharpe 0.686. momentum fell on a flat day (realistic Sharpe 0.542→0.442, long-only 0.809→0.692, now only 0.006 above SPY); rsi long-only 0.758 still above SPY; owl 0.623 best realistic. long-only macd Sharpe −0.134; no max DD up by more than 1 point; no threshold crossed.
 - 2026-12-10 — Daily: no new code in `main`; tests OK. SPY −2.9% on the day, Sharpe 0.690 (was 0.756). momentum long-only 0.809 and rsi long-only 0.757 still above SPY; owl 0.624 best realistic, its max DD up to 25.04% (+2.2, new low on today's drop); long-only macd DD 29.86% (+0.95). Largest Sharpe move owl −0.076; no threshold crossed.
