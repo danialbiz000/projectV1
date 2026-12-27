@@ -3394,6 +3394,29 @@ app.delete('/api/autotrader/options/:underlying', requireAuth, (req, res) => {
 // ─── Multi-Agent Evolution System ────────────────────────────────────────────
 
 const MAX_AGENTS = 8;
+// Kill rules for the VIRTUAL agents (no real money). The drawdown limit alone (20–30%) was practically
+// unreachable with 8–15% positions and 4–7% stops, so no agent ever died and the Requiem stayed empty.
+// An agent also dies when, after enough trades to judge it, it keeps losing or is clearly below its start.
+const AGENT_KILL_MIN_TRADES = Math.max(3, Number(process.env.NEXUS_AGENT_KILL_MIN_TRADES || 8));
+const AGENT_KILL_LOSS_STREAK = Math.max(2, Number(process.env.NEXUS_AGENT_KILL_LOSS_STREAK || 5));
+const AGENT_KILL_LOSS_PCT = Math.min(0.5, Math.max(0.02, Number(process.env.NEXUS_AGENT_KILL_LOSS_PCT || 0.08)));
+// A dead agent is replaced by a new one of the same personality, which reads its Requiem ("evolution").
+const AGENT_RESPAWN = !/^(0|off|false|no)$/i.test(process.env.NEXUS_AGENTS_RESPAWN || 'on');
+const AGENT_RESPAWN_DELAY_MS = Math.max(60000, Number(process.env.NEXUS_AGENTS_RESPAWN_MIN || 30) * 60000);
+
+// Why an agent should die now (null = keep going). Pure function, tested in test/agents.test.js.
+function agentDeathReason({ capitalStart, capital, peak, killDrawdown, closedPnls }) {
+  const dd = peak > 0 ? (peak - capital) / peak : 0;
+  if (dd >= killDrawdown) return `Drawdown ${(dd * 100).toFixed(1)}% supera soglia ${(killDrawdown * 100).toFixed(0)}%`;
+  if (closedPnls.length >= AGENT_KILL_MIN_TRADES) {
+    let streak = 0;
+    for (const p of closedPnls) { if (p < 0) streak++; else break; }          // newest first
+    if (streak >= AGENT_KILL_LOSS_STREAK) return `${streak} trade in perdita consecutivi`;
+    const loss = (capitalStart - capital) / capitalStart;
+    if (loss >= AGENT_KILL_LOSS_PCT) return `Capitale -${(loss * 100).toFixed(1)}% dopo ${closedPnls.length} trade (soglia -${(AGENT_KILL_LOSS_PCT * 100).toFixed(0)}%)`;
+  }
+  return null;
+}
 
 const AGENT_PERSONALITIES = {
   hawk: { id: 'hawk', name: 'Hawk', description: 'Aggressivo, tech-focused, cicli rapidi, alta soglia di rischio', riskPerTrade: 0.15, entryThreshold: 0.65, stopLoss: 0.06, takeProfit: 0.15, allowShort: false, cycleMs: 25 * 60000, killDrawdown: 0.30, capitalAllocation: 10000 },
@@ -3426,36 +3449,66 @@ function agentCapital(agentId, capitalStart) {
   return capitalStart + realized + unrealized;
 }
 
+// Latest prices for the agents. Snapshots on the IEX feed: one call for every symbol, allowed on the free
+// data plan. (The previous multi-symbol 1Min bars call had no feed=iex — recent SIP data is refused on the
+// free plan — and limit=1 counted across ALL symbols, so the agents got no prices and could never trade.)
+const agentDayChange = new Map();   // symbol -> % change vs previous close, for the prompt
 async function agentUpdatePrices(agentId, symbols) {
   if (!symbols.length) return {};
+  const prices = {};
   try {
-    const r = await alpacaDataFetch(`/v2/stocks/bars?symbols=${symbols.join(',')}&timeframe=1Min&limit=1`);
-    if (!r.ok) return {};
-    const data = await r.json();
-    const prices = {};
-    for (const [sym, bars] of Object.entries(data.bars || {})) {
-      if (bars?.length) prices[sym] = bars[bars.length - 1].c;
+    for (let i = 0; i < symbols.length; i += 50) {
+      const batch = symbols.slice(i, i + 50);
+      const r = await alpacaDataFetch(`/v2/stocks/snapshots?symbols=${batch.map(encodeURIComponent).join(',')}&feed=iex`);
+      if (!r.ok) { console.warn(`[Agents] snapshots ${r.status} — no prices this cycle`); continue; }
+      const data = await r.json();
+      const snaps = data.snapshots || data;   // v2 returns { SYM: snapshot }
+      for (const [sym, sn] of Object.entries(snaps || {})) {
+        const px = +(sn?.latestTrade?.p || sn?.minuteBar?.c || sn?.dailyBar?.c || 0);
+        if (px > 0) prices[sym] = px;
+        const prev = +(sn?.prevDailyBar?.c || 0);
+        if (px > 0 && prev > 0) agentDayChange.set(sym, (px / prev - 1) * 100);
+      }
     }
     const stmt = db.prepare('UPDATE agent_positions SET current_price=? WHERE agent_id=? AND symbol=? AND status=?');
     for (const [sym, price] of Object.entries(prices)) stmt.run(price, agentId, sym, 'open');
-    return prices;
-  } catch (_) { return {}; }
+  } catch (e) { console.warn('[Agents] price update failed:', e.message); }
+  return prices;
 }
 
+// Daily indicators per symbol. `limit` on the multi-symbol endpoint counts bars across ALL symbols and,
+// without `start`, only today's bar comes back: ask for ~3 months from a start date and follow the pages.
 async function agentFetchTechIndicators(symbols) {
   if (!symbols.length) return {};
+  const bars = {};
   try {
-    const params = new URLSearchParams({ symbols: symbols.join(','), timeframe: '1Day', limit: '30', sort: 'asc' });
-    const r = await alpacaDataFetch(`/v2/stocks/bars?${params}`);
-    if (!r.ok) return {};
-    const data = await r.json();
-    const indicators = {};
-    for (const [sym, bars] of Object.entries(data.bars || {})) {
-      const closes = bars.map(b => b.c);
-      indicators[sym] = { rsi: computeRSI(closes, 14) };
-    }
-    return indicators;
-  } catch (_) { return {}; }
+    const params = dailyBarsParams(90, 10000);
+    params.set('symbols', symbols.join(','));
+    params.set('adjustment', 'split');
+    params.set('sort', 'asc');
+    let token = null, pages = 0;
+    do {
+      if (token) params.set('page_token', token);
+      const r = await alpacaDataFetch(`/v2/stocks/bars?${params}`);
+      if (!r.ok) { console.warn(`[Agents] daily bars ${r.status}`); break; }
+      const data = await r.json();
+      for (const [sym, list] of Object.entries(data.bars || {})) (bars[sym] = bars[sym] || []).push(...list);
+      token = data.next_page_token || null;
+    } while (token && ++pages < 10);
+  } catch (e) { console.warn('[Agents] indicators failed:', e.message); }
+  const indicators = {};
+  for (const [sym, list] of Object.entries(bars)) {
+    const closes = list.map(b => b.c);
+    const last = closes[closes.length - 1];
+    const sma20 = closes.length >= 20 ? closes.slice(-20).reduce((a, b) => a + b, 0) / 20 : null;
+    const c20 = closes.length >= 21 ? closes[closes.length - 21] : null;
+    indicators[sym] = {
+      rsi: computeRSI(closes, 14),
+      vsSma20: sma20 ? +((last / sma20 - 1) * 100).toFixed(1) : null,     // % above/below the 20-day average
+      chg20d: c20 ? +((last / c20 - 1) * 100).toFixed(1) : null,         // 20-day momentum
+    };
+  }
+  return indicators;
 }
 
 function agentClosePosition(agentId, symbol, exitPrice, reason) {
@@ -3499,7 +3552,9 @@ async function killAgent(agentId, reason, anthropicKey) {
   if (!agentRow || agentRow.status === 'dead') return;
   // Mark to market all open positions
   const open = db.prepare('SELECT * FROM agent_positions WHERE agent_id=? AND status=?').all(agentId, 'open');
-  for (const p of open) { if (p.current_price) agentClosePosition(agentId, p.symbol, p.current_price, 'agent_death'); }
+  let closedNow = 0;
+  for (const p of open) { if (p.current_price && agentClosePosition(agentId, p.symbol, p.current_price, 'agent_death') != null) closedNow++; }
+  if (closedNow) db.prepare('UPDATE agents SET trade_count=trade_count+? WHERE id=?').run(closedNow, agentId);
   const finalCapital = agentCapital(agentId, agentRow.capital_start);
   db.prepare('UPDATE agents SET status=?,died_at=?,death_reason=?,capital_current=? WHERE id=?')
     .run('dead', Date.now(), reason, finalCapital, agentId);
@@ -3513,6 +3568,16 @@ async function killAgent(agentId, reason, anthropicKey) {
     .run(agentId, agentRow.personality, reason, lessons, agentRow.trade_count, finalCapital - agentRow.capital_start, Date.now());
   broadcast({ type: 'agent_died', agentId, name: personality.name, reason, lessons, finalCapital });
   await sendTelegram(`💀 <b>Agente Morto: ${personality.name}</b>\nMotivo: ${reason}\nCapitale: $${finalCapital.toFixed(0)} (${((finalCapital / agentRow.capital_start - 1) * 100).toFixed(1)}%)\n\n📜 <i>${lessons.slice(0, 300)}</i>`);
+  // evolution: a fresh agent of the same personality takes its place and reads this Requiem
+  const personalityId = agentId.split('_')[0];
+  if (AGENT_RESPAWN && reason !== 'Terminato manualmente' && AGENT_PERSONALITIES[personalityId]) {
+    setTimeout(() => {
+      try {
+        const alreadyAlive = db.prepare("SELECT COUNT(*) n FROM agents WHERE status='alive' AND id LIKE ?").get(personalityId + '_%').n;
+        if (!alreadyAlive) spawnAgent(personalityId);
+      } catch (e) { console.warn(`[Agents] respawn ${personalityId} failed: ${e.message}`); }
+    }, AGENT_RESPAWN_DELAY_MS);
+  }
 }
 
 async function agentCycle(agentId, anthropicKey) {
@@ -3552,10 +3617,9 @@ async function _agentCycleInner(agentId, anthropicKey) {
   const peakCapital = Math.max(agentRow.peak_capital, currentCapital);
   db.prepare('UPDATE agents SET capital_current=?,peak_capital=? WHERE id=?').run(currentCapital, peakCapital, agentId);
   const drawdown = peakCapital > 0 ? (peakCapital - currentCapital) / peakCapital : 0;
-  if (drawdown >= personality.killDrawdown) {
-    await killAgent(agentId, `Drawdown ${(drawdown * 100).toFixed(1)}% supera soglia ${(personality.killDrawdown * 100).toFixed(0)}%`, anthropicKey);
-    return;
-  }
+  const closedPnls = db.prepare("SELECT realized_pnl FROM agent_positions WHERE agent_id=? AND status='closed' ORDER BY closed_at DESC LIMIT 50").all(agentId).map(r => +r.realized_pnl || 0);
+  const death = agentDeathReason({ capitalStart: agentRow.capital_start, capital: currentCapital, peak: peakCapital, killDrawdown: personality.killDrawdown, closedPnls });
+  if (death) { await killAgent(agentId, death, anthropicKey); return; }
 
   // 3. AI decision — open new position if slot available
   const openCount = db.prepare('SELECT COUNT(*) AS n FROM agent_positions WHERE agent_id=? AND status=?').get(agentId, 'open').n;
@@ -3564,15 +3628,23 @@ async function _agentCycleInner(agentId, anthropicKey) {
   const requiems = db.prepare('SELECT lessons FROM requiem WHERE agent_id LIKE ? ORDER BY ts DESC LIMIT 5').all(personalityType + '_%');
   const requiemCtx = requiems.length ? requiems.map(r => r.lessons).join('\n---\n') : 'Nessun requiem ancora. Sei un pioniere.';
   const prevPrices = agentPrevPrices.get(agentId) || {};
-  const priceList = Object.entries(prices).map(([s, p]) => {
+  const fmtPct = (v) => (v >= 0 ? '+' : '') + (+v).toFixed(1) + '%';
+  const priceList = watchSymbols.filter(s => prices[s]).map(s => {
+    const p = prices[s], ind = indicators[s] || {};
+    const parts = [`${s} $${p.toFixed(2)}`];
+    if (agentDayChange.has(s)) parts.push(`oggi ${fmtPct(agentDayChange.get(s))}`);
     const prev = prevPrices[s];
-    const chg = prev ? ((p - prev) / prev * 100).toFixed(1) : null;
-    const rsi = indicators[s]?.rsi;
-    const rsiStr = rsi !== null && rsi !== undefined ? ` RSI${rsi}` : '';
-    return chg !== null
-      ? `${s}:$${p.toFixed(2)}(${chg >= 0 ? '+' : ''}${chg}%)${rsiStr}`
-      : `${s}:$${p.toFixed(2)}${rsiStr}`;
-  }).join(' ');
+    if (prev) parts.push(`ultimo ciclo ${fmtPct((p - prev) / prev * 100)}`);
+    if (ind.rsi != null) parts.push(`RSI ${ind.rsi}`);
+    if (ind.vsSma20 != null) parts.push(`vs SMA20 ${fmtPct(ind.vsSma20)}`);
+    if (ind.chg20d != null) parts.push(`20g ${fmtPct(ind.chg20d)}`);
+    return parts.join(' ');
+  }).join('\n');
+  if (!priceList) {
+    db.prepare('INSERT INTO decisions (agent_id,symbol,action,confidence,reasoning,executed,ts) VALUES (?,?,?,?,?,?,?)')
+      .run(agentId, 'NONE', 'SKIP', 0, 'Nessun prezzo disponibile da Alpaca in questo ciclo', 0, Date.now());
+    return;
+  }
   agentPrevPrices.set(agentId, { ...prices });
   const posStr = openPositions.filter(p => p.status === 'open').map(p => `${p.symbol}(${p.side})`).join(',') || 'nessuna';
 
@@ -3586,36 +3658,45 @@ async function _agentCycleInner(agentId, anthropicKey) {
         messages: [{ role: 'user', content: `Sei l'agente "${personality.name}": ${personality.description}
 Params: riskPerTrade=${(personality.riskPerTrade * 100).toFixed(0)}% stopLoss=${(personality.stopLoss * 100).toFixed(0)}% takeProfit=${(personality.takeProfit * 100).toFixed(0)}% short=${personality.allowShort ? 'sì' : 'no'}
 Capitale: $${currentCapital.toFixed(0)}/$${agentRow.capital_start} | Drawdown: ${(drawdown * 100).toFixed(1)}% | Posizioni: ${posStr}
-Prezzi: ${priceList}
+Titoli (prezzo, variazioni, indicatori giornalieri):
+${priceList}
 
 REQUIEM — memoria agenti morti:
 ${requiemCtx}
 
-Hai ${Object.keys(prices).length} simboli. Se vedi un setup chiaro, aprilo — passare ha un costo opportunità. Rispondi SOLO JSON:
+Scegli SOLO tra i titoli elencati sopra. Se vedi un setup chiaro, aprilo — passare ha un costo opportunità. Rispondi SOLO JSON:
 {"symbol":"AAPL","side":"long","confidence":0.75,"reasoning":"..."} oppure {"symbol":null,"reasoning":"..."}` }],
       }),
     });
     const d = await res.json();
+    if (d.error) { console.warn(`[Agent:${agentId}] AI error: ${d.error.message || d.error.type}`); return; }
     const text = d.content?.[0]?.text || '';
-    const m = text.match(/\{[\s\S]*?\}/);
-    if (!m) return;
+    const m = text.match(/\{[\s\S]*\}/);
+    if (!m) { console.warn(`[Agent:${agentId}] no JSON in AI reply`); return; }
     const dec = JSON.parse(m[0]);
+    if (dec.symbol) dec.symbol = String(dec.symbol).toUpperCase().trim();
+    dec.confidence = Number.isFinite(+dec.confidence) ? +dec.confidence : 0;
 
-    db.prepare('INSERT INTO decisions (agent_id,symbol,action,confidence,reasoning,executed,ts) VALUES (?,?,?,?,?,?,?)')
-      .run(agentId, dec.symbol || 'NONE', dec.side === 'long' ? 'BUY' : dec.side === 'short' ? 'SHORT' : 'HOLD', dec.confidence || 0, dec.reasoning || '', dec.symbol ? 1 : 0, Date.now());
+    // log what happened, with the real outcome: `executed` only when a position is actually opened
+    const logDecision = (executed, why) => db.prepare('INSERT INTO decisions (agent_id,symbol,action,confidence,reasoning,executed,ts) VALUES (?,?,?,?,?,?,?)')
+      .run(agentId, dec.symbol || 'NONE', dec.side === 'long' ? 'BUY' : dec.side === 'short' ? 'SHORT' : 'HOLD', dec.confidence || 0,
+        (dec.reasoning || '') + (why ? ` [non eseguito: ${why}]` : ''), executed ? 1 : 0, Date.now());
 
-    if (!dec.symbol || (dec.confidence || 0) < personality.entryThreshold) return;
-    if (dec.side === 'short' && !personality.allowShort) return;
+    if (!dec.symbol) return logDecision(false, '');
+    if ((dec.confidence || 0) < personality.entryThreshold) return logDecision(false, `confidenza ${dec.confidence || 0} < soglia ${personality.entryThreshold}`);
+    if (dec.side === 'short' && !personality.allowShort) return logDecision(false, 'short non consentito a questo agente');
+    if (dec.side !== 'long' && dec.side !== 'short') return logDecision(false, `lato non valido: ${dec.side}`);
     const price = prices[dec.symbol];
-    if (!price) return;
+    if (!price) return logDecision(false, 'prezzo non disponibile');
     const alreadyOpen = db.prepare('SELECT id FROM agent_positions WHERE agent_id=? AND symbol=? AND status=?').get(agentId, dec.symbol, 'open');
-    if (alreadyOpen) return; // no duplicate positions on same symbol
+    if (alreadyOpen) return logDecision(false, 'posizione già aperta su questo titolo');
     const qty = Math.floor((currentCapital * personality.riskPerTrade) / price);
-    if (qty < 1) return;
+    if (qty < 1) return logDecision(false, 'capitale insufficiente per 1 azione');
 
     db.prepare('INSERT INTO agent_positions (agent_id,symbol,side,qty,entry_price,current_price,opened_at,status) VALUES (?,?,?,?,?,?,?,?)')
       .run(agentId, dec.symbol, dec.side, qty, price, price, Date.now(), 'open');
     db.prepare('UPDATE agents SET trade_count=trade_count+1 WHERE id=?').run(agentId);
+    logDecision(true, '');   // only after the position exists
     broadcast({ type: 'agent_trade', agentId, name: personality.name, symbol: dec.symbol, side: dec.side, qty, price, confidence: dec.confidence });
     console.log(`[Agent:${agentId}] ${dec.side?.toUpperCase()} ${dec.symbol} ×${qty} @$${price} conf=${dec.confidence}`);
   } catch (e) { console.error(`[Agent:${agentId}] cycle error:`, e.message); }
@@ -3646,6 +3727,8 @@ function restoreAgentsFromDb() {
     const timer = setInterval(() => agentCycle(agent.id, anthropicKey).catch(e => console.error(`[Agent:${agent.id}]`, e.message)), personality.cycleMs);
     agentTimers.set(agent.id, timer);
     console.log(`[Agent:${agent.id}] ♻️  RIPRISTINATO — ${personality.name}`);
+    // first cycle shortly after start-up, staggered so the agents don't all call the APIs at once
+    setTimeout(() => agentCycle(agent.id, anthropicKey).catch(() => {}), 20000 + alive.indexOf(agent) * 15000);
   }
 }
 
