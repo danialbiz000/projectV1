@@ -3707,7 +3707,10 @@ function spawnAgent(personalityId) {
   if (!template) throw new Error(`Personalità sconosciuta: ${personalityId}`);
   const alive = db.prepare('SELECT COUNT(*) AS n FROM agents WHERE status=?').get('alive').n;
   if (alive >= MAX_AGENTS) throw new Error(`Massimo ${MAX_AGENTS} agenti simultanei raggiunto`);
-  const agentId = `${personalityId}_${Date.now()}`;
+  // unique even when two agents of one personality are spawned within the same millisecond
+  let stamp = Date.now();
+  while (db.prepare('SELECT 1 FROM agents WHERE id=?').get(`${personalityId}_${stamp}`)) stamp++;
+  const agentId = `${personalityId}_${stamp}`;
   const anthropicKey = process.env.ANTHROPIC_API_KEY || '';
   db.prepare('INSERT INTO agents (id,personality,status,capital_start,capital_current,peak_capital,trade_count,created_at) VALUES (?,?,?,?,?,?,?,?)')
     .run(agentId, JSON.stringify(template), 'alive', template.capitalAllocation, template.capitalAllocation, template.capitalAllocation, 0, Date.now());
